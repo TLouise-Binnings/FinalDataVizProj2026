@@ -24,9 +24,28 @@ This is a workspace for you to work on your final visualizations OUTSIDE of the 
 Include links and information to the data used, describe the data and plan out your questions. Read in the data.
 
 ```{r}
+#| label: setup
+#| include: false
+knitr::opts_chunk$set(echo = TRUE, comment = "")#what is this?
+library(tidyverse)
+#library(sf) #GIS magic!
 
+#R package corresponding to the R for Data Viz book
+#library(socviz)
+
+#R's maps package for pre-drawn map data
+library(maps)
+library(mapproj)
+#ggthemes gives us some extra themes for graphs, including theme_map
+library(ggthemes)
+
+squirrels <- read_csv("2018_Central_Park_Squirrel_Census_-_Squirrel_Data_20261115.csv")
 ```
 
+
+```{r}
+glimpse(squirrels)
+```
 
 
 ## Data Cleaning
