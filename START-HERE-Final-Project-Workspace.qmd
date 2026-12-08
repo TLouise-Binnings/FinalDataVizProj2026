@@ -32,7 +32,9 @@ library(tidyverse)
 
 #R package corresponding to the R for Data Viz book
 #library(socviz)
-
+#install.packages(c("sf","osmdata"))
+library(osmdata)
+library(sf)
 #R's maps package for pre-drawn map data
 library(maps)
 library(mapproj)
@@ -40,6 +42,10 @@ library(mapproj)
 library(ggthemes)
 
 squirrels <- read_csv("2018_Central_Park_Squirrel_Census_-_Squirrel_Data_20261115.csv")
+
+hectar_data <- read_csv("2018_Central_Park_Squirrel_Census_-_Hectare_Grid_20261208.csv")
+
+
 ```
 
 
@@ -47,15 +53,68 @@ squirrels <- read_csv("2018_Central_Park_Squirrel_Census_-_Squirrel_Data_2026111
 glimpse(squirrels)
 ```
 
+```{r}
+squirrels |> summarise(across(everything(), n_distinct))
+```
+```{r}
+colSums(is.na(squirrels))
+```
+
+
 
 ## Data Cleaning
 
 Write any code needed to clean or prepare your data if needed to make your visualizations
 
 ```{r}
+squirrels_drophighNA <- squirrels |>
+  select(-c('Other Activities', 'Other Interactions', 'Color notes','Highlight Fur Color', 'Color notes', 'Specific Location', 'Above Ground Sighter Measurement'))
 
+colSums(is.na(squirrels_drophighNA))
 ```
 
+```{r}
+squirrels_explore <- squirrels_drophighNA |>
+  filter(!is.na(Age))
+
+colSums(is.na(squirrels_explore))
+```
+```{r}
+squirrels_explore2 <- squirrels_explore |>
+  filter(!is.na(Location))
+
+colSums(is.na(squirrels_explore2))
+```
+
+```{r}
+squirrels_explore3 <- squirrels_explore2 |>
+  filter(!is.na(`Primary Fur Color`))
+
+
+#3023 original rows of data to 2824; 3023-2824 = 199/3023 = 0.0658 ~ approximately 6.6% of data dropped in cleaning to remove NA values in variables of interest
+glimpse(squirrels_explore3)
+```
+
+
+
+```{r}
+long_sq <- squirrels_explore3 |>
+  mutate(across(c('Running', 'Chasing', 'Eating', 'Foraging'), ~na_if(.x,0))) |>
+  pivot_longer(cols = c('Running', 'Chasing', 'Eating', 'Foraging'),
+               names_to = "activity",
+               values_to = "selected",
+               values_drop_na = TRUE) |>
+  select(-selected)
+```
+
+```{r}
+glimpse(long_sq)
+
+colSums(is.na(long_sq))
+```
+```{r}
+glimpse(hectar_data)
+```
 
 
 ## Visualization Preparation
@@ -63,7 +122,162 @@ Write any code needed to clean or prepare your data if needed to make your visua
 Provide any code to create your visualizations or perhaps to play around with different ideas.  You can leave code here that you might not use in your final dashboard.
 
 ```{r}
+#xmin(west), ymin(south), xmax(east), ymax(north) - this code was developed by Claude, typed in by me in order to learn
+#cp_bbox <- c(-73.985, 40.762, -73.946, 40.803)
+```
+
+```{r}
+
+# #CLAUDE code
+# 
+# #green park area
+# park <- opq(bbox = cp_bbox, timeout = 120) |>
+#   add_osm_feature(key = "leisure", value = "park") |>
+#   osmdata_sf()
+  
+```
+# 
+```{r}
+# #lakes, ponds, resevior
+# water <- opq(bbox = cp_bbox) |>
+#   add_osm_feature(key = "natural", value = "water") |>
+#   osmdata_sf()
+# 
+# #walking paths
+# 
+# paths <- opq(bbox = cp_bbox) |>
+#   add_osm_feature(key = "highway", value = c("footpath", "path")) |>
+#   osmdata_sf()
+```
+
+
+```{r}
+#CLAUDE CODE
+
+bb <- getbb("Central Park, Manhattan, New York")
+  
+water <- opq(bb, timeout = 120) |> add_osm_feature("natural", "water") |> osmdata_sf()
+```
+
+```{r}
+
+saveRDS(water, "water.rds")
+saveRDS(park, "park.rds")
+```
+
+```{r}
+paths <- opq(bb, timeout = 120) |> add_osm_feature("highway", c("footway", "path")) |> osmdata_sf()
 
 ```
+
+```{r}
+
+saveRDS(park, "paths.rds")
+```
+
+
+
+
+```{r}
+
+cp_map <- ggplot() +
+  geom_sf(data = park$osm_polygons, fill = "#a7cc91", color = NA) +
+  geom_sf(data = water$osm_polygons, fill = "lightblue", color = NA) +
+  geom_sf(data = water$osm_multipolygons, fill = "lightblue", color = NA) +  
+  geom_sf(data = paths$osm_lines, color = "#b07017", linewidth = 0.3) +
+  coord_sf(xlim = c(-73.982,-73.949), ylim =c(40.764, 40.801)) +
+  theme_void()
+
+cp_map
+```
+```{r}
+#rotating the central park map
+
+#EPSG is a coordinate system for NYC measured in meters
+park_m <- st_transform(park$osm_polygons, 32118)
+
+water_m <- st_transform(rbind(water$osm_polygons[,"geometry"],
+                              water$osm_multipolygons[,"geometry"]), 32118)
+
+paths_m <- st_transform(paths$osm_lines, 32118)
+```
+
+
+```{r}
+#turn squireel lat/lon columns into sf points, then into meters
+
+squirrels_m <-long_sq |>
+  st_as_sf(coords = c("X", "Y"), crs = 4326) |>
+  st_transform(32118)
+```
+
+
+```{r}
+#filter to central park (not city outside)
+
+cp_shape <- park_m |> filter(name == "Central Park")
+
+water_m <- st_filter(water_m, cp_shape)
+paths_m <- st_filter(paths_m, cp_shape)
+```
+
+```{r}
+#rotate function
+
+rotate_sf <- function(x, angle, center) {
+  r <- angle*pi/180 #degrees to radians
+  rot <- matrix(c(cos(r), -sin(r),
+                  sin(r), cos(r)), nrow = 2) #rotation matrix
+  geom <- st_geometry(x)
+  st_geometry(x) <- (geom - center) * rot + center
+  st_crs(x) <- NA
+  x
+}
+```
+
+
+```{r}
+
+#Center of Central Park, converted to meters
+center <- st_sfc(st_point(c(-73.9654, 40.7829)), crs = 4326) |>
+  st_transform(32118) |>
+  st_coordinates() |>
+  as.numeric()
+
+angle <- -61 #makes park horizontal with North end on right
+```
+
+
+```{r}
+
+park_r <- rotate_sf(cp_shape, angle, center)
+water_r <- rotate_sf(water_m, angle, center)
+paths_r <- rotate_sf(paths_m, angle, center)
+squirrels_r <- rotate_sf(squirrels_m, angle, center)
+
+```
+
+
+```{r}
+
+squirrels_AGE <- squirrels_r |>
+  filter(Age == c("Adult", "Juvenile"))
+
+
+ggplot() +
+  geom_sf(data = st_buffer(park_r, 50, joinStyle = "MITRE"), fill = "#a7cc91", color = NA) +
+  geom_sf(data = water_r, fill = "lightblue", color = NA) +
+  geom_sf(data = paths_r, color = "white", linewidth = 0.3) +
+  geom_sf(data = squirrels_AGE, aes(color = Age, shape = Age)) +
+  theme_void()
+
+```
+
+
+
+
+
+
+
 
 
