@@ -67,44 +67,56 @@ colSums(is.na(squirrels))
 Write any code needed to clean or prepare your data if needed to make your visualizations
 
 ```{r}
-squirrels_drophighNA <- squirrels |>
+squirrels_drop <- squirrels |>
   select(-c('Other Activities', 'Other Interactions', 'Color notes','Highlight Fur Color', 'Color notes', 'Specific Location', 'Above Ground Sighter Measurement'))
 
-colSums(is.na(squirrels_drophighNA))
+colSums(is.na(squirrels_drop))
 ```
 
 ```{r}
-squirrels_explore <- squirrels_drophighNA |>
-  filter(!is.na(Age))
 
-colSums(is.na(squirrels_explore))
 ```
 ```{r}
-squirrels_explore2 <- squirrels_explore |>
-  filter(!is.na(Location))
 
-colSums(is.na(squirrels_explore2))
 ```
 
 ```{r}
-squirrels_explore3 <- squirrels_explore2 |>
-  filter(!is.na(`Primary Fur Color`))
 
-
-#3023 original rows of data to 2824; 3023-2824 = 199/3023 = 0.0658 ~ approximately 6.6% of data dropped in cleaning to remove NA values in variables of interest
-glimpse(squirrels_explore3)
 ```
 
 
 
 ```{r}
-long_sq <- squirrels_explore3 |>
-  mutate(across(c('Running', 'Chasing', 'Eating', 'Foraging'), ~na_if(.x,0))) |>
-  pivot_longer(cols = c('Running', 'Chasing', 'Eating', 'Foraging'),
+
+#used Claude to help me figure out how to not drop rows as I pivoted my table to get rid of the binary rows around various sounds or behaviors.  The manner to do this, is to create initially a binary row to track when there is 'No activity' or 'No sounds' or 'No tail movement.'  Then when the pivot happens, these values are included as additional categories in the areas of activity, sounds, tail movements.  
+
+
+long_sq <- squirrels_drop |>
+  rename(Primary_Highlight_color = `Combination of Primary and Highlight Color`) |>
+  mutate('No activity' = as.integer(!Running & !Chasing & !Eating & !Foraging & !Climbing),
+         'No sounds' = as.integer(!Kuks & !Quaas & !Moans),
+         'No tail movement' = as.integer(!`Tail flags`, !`Tail twitches`),
+         'No approach data' = as.integer(!Approaches & !Indifferent & !`Runs from`)) |>
+  pivot_longer(cols = c('Running', 'Chasing', 'Eating', 'Foraging', 'Climbing', 'No activity'),
                names_to = "activity",
-               values_to = "selected",
-               values_drop_na = TRUE) |>
-  select(-selected)
+               values_to = "a") |>
+  filter(a ==1) |>
+  pivot_longer(cols = c('Kuks', 'Quaas', 'Moans', 'No sounds'),
+               names_to = "sounds",
+               values_to = "s") |>
+  filter(s == 1) |>
+  pivot_longer(cols = c('Tail flags', 'Tail twitches', 'No tail movement'),
+               names_to = "tails",
+               values_to = "t") |>
+  filter(t == 1) |>
+  pivot_longer(cols = c('Approaches', 'Indifferent', 'Runs from', 'No approach data'),
+               names_to = "interaction",
+               values_to = "i") |>
+  filter(i == 1) |>
+  select(-a, -s, -t, -i)
+
+#
+
 ```
 
 ```{r}
@@ -217,9 +229,24 @@ squirrels_m <-long_sq |>
 
 cp_shape <- park_m |> filter(name == "Central Park")
 
-water_m <- st_filter(water_m, cp_shape)
-paths_m <- st_filter(paths_m, cp_shape)
+#water_m <- st_filter(water_m, cp_shape)
+#paths_m <- st_filter(paths_m, cp_shape)
 ```
+
+```{r}
+streets <- opq(bbox = cp_bbox) |>
+  add_osm_feature(key = "highway",
+                  value = c("primary", "secondary", "tertiary", "residential")) |>
+  osmdata_sf()
+
+saveRDS(streets, "streets.rds")                   
+                    
+```
+
+```{r}
+streets_r <- rotate_sf(st_transform(streets$osm_lines, 32118), angle, center)
+```
+
 
 ```{r}
 #rotate function
@@ -259,16 +286,29 @@ squirrels_r <- rotate_sf(squirrels_m, angle, center)
 
 
 ```{r}
+sq_xy <- as.data.frame(st_coordinates(squirrels_r))
+```
+
+
+```{r}
+#| fig-width: 12
+#| fig-height: 8
 
 squirrels_AGE <- squirrels_r |>
   filter(Age == c("Adult", "Juvenile"))
 
 
 ggplot() +
-  geom_sf(data = st_buffer(park_r, 50, joinStyle = "MITRE"), fill = "#a7cc91", color = NA) +
-  geom_sf(data = water_r, fill = "lightblue", color = NA) +
+  geom_sf(data = st_buffer(park_r, 50, joinStyle = "MITRE"), fill = "white", color = NA) +
+  stat_density_2d(data = sq_xy, aes(x = X, y = Y, fill = after_stat(level)), geom = "polygon", alpha = 0.3) + 
+  scale_fill_gradient(low = "yellow", high = "red") +
+  geom_sf(data = water_r, fill = "#ACD2ED", color = NA) +
   geom_sf(data = paths_r, color = "white", linewidth = 0.3) +
-  geom_sf(data = squirrels_AGE, aes(color = Age, shape = Age)) +
+  geom_sf(data = squirrels_AGE, aes(color = Age, shape = Age), size = 1) +
+  geom_sf(data = squirrels_AGE, aes(color = Age, shape = Age), size = 3, alpha = 0.3) +
+  scale_colour_manual(values = c("Adult" = "#BB292C", 
+                      "Juvenile" = "#FFE6B6")) +
+  guides(fill = "none") +
   theme_void()
 
 ```
@@ -276,6 +316,77 @@ ggplot() +
 
 
 
+
+
+
+```{r}
+
+squirrels_day <- squirrels |>
+  mutate(Oct_day = 
+           case_when(Date == 10052018 ~ "5",
+                     Date == 10062018 ~ "6",
+                     Date == 10072018 ~ "7",
+                     Date == 10082018 ~ "8",
+                     Date == 10092018 ~ "9",
+                     Date == 10102018 ~ "10",
+                     Date == 10112018 ~ "11",
+                     Date == 10122018 ~ "12",
+                     Date == 10132018 ~ "13",
+                     Date == 10142018 ~ "14",
+                     Date == 10152018 ~ "15",
+                     Date == 10162018 ~ "16",
+                     Date == 10172018 ~ "17",
+                     Date == 10182018 ~ "18",
+                     Date == 10192018 ~ "19",
+                     Date == 10202018 ~ "20"))
+
+squirrels_day |>
+  group_by(Oct_day, Shift) |>
+  ggplot() +
+  geom_bar(aes(x = Oct_day, fill = Shift), position = position_dodge()) +
+  scale_x_discrete(breaks = c(5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20),
+                   labels = c(5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20))
+```
+
+```{r}
+squirrels_daycount <- squirrels_day |>
+  group_by(Oct_day, Shift) |>
+  summarise(count = n())
+
+squirrels_daycount |>
+  ggplot(aes(x = fct_relevel(Oct_day, c( "6", "7","8","10","12","13","14", "17","18","19","20")),
+                             fill = Shift, y = count, color = Shift, group = Shift)) +
+  geom_point(position = position_dodge(width = 0.8), size =3) +
+  #geom_linerange(aes(ymin = 0, ymax = count), position = position_dodge(width = 0.8), linewidth = 1)
+  geom_line(position = position_dodge(width = 0.8)) +
+  theme_minimal()
+```
+
+
+```{r}
+squirrels_activity <- squirrels_r |>
+  group_by(activity) |>
+  summarise(count = n())
+
+squirrels_activity |>
+  ggplot(aes(x = fct_relevel(activity, "Chasing", "Running", "Eating","Foraging"), y = count, color = activity, fill = activity)) +
+  geom_col(width = 0.5) +
+  theme_minimal()
+```
+
+
+
+
+```{r}
+squirrels_color <- squirrels_r |>
+  group_by(`Combination of Primary and Highlight Color`) |>
+  summarise(count = n())
+
+squirrels_activity |>
+  ggplot(aes(x = `Combination of Primary and Highlight Color`, y = count, color = `Combination of Primary and Highlight Color`, fill = `Combination of Primary and Highlight Color`)) +
+  geom_col(width = 0.5) +
+  theme_minimal()
+```
 
 
 
