@@ -1,5 +1,5 @@
 ---
-title: "Create a Title for the Project"
+title: "2018 NYC Central Park Squirrel Census"
 author: "Theresa Louise Binnings"
 format: 
   dashboard:
@@ -7,13 +7,198 @@ format:
     embed-resources: true
 ---
 
+
 ```{r}
 #| label: setup
 #| include: false
 
-#add any packages that you need here
+library(tidyverse)
+
+#install.packages(c("sf","osmdata"))
+library(osmdata)
+library(sf)
+
+#ggthemes gives us some extra themes for graphs, including theme_map
+library(ggthemes)
+
+squirrels <- read_csv("2018_Central_Park_Squirrel_Census_-_Squirrel_Data_20261115.csv")
+
+hectar_data <- read_csv("2018_Central_Park_Squirrel_Census_-_Hectare_Data_20261211.csv")
 
 ```
+
+```{r}
+#| label: clean-data
+#| include: false
+
+hectar_data |>
+  rename(sighter = `Anonymized Sighter`)
+
+#dropping extraneous variables and renaming columns/variables to be in snake_case format
+squirrels_drop <- squirrels |>
+  select(-c('Other Activities', 'Other Interactions', 'Color notes','Highlight Fur Color', 'Color notes', 'Specific Location', 'Above Ground Sighter Measurement')) |> #by using select(-), we are choosing the columns we are not selecting (and thus dropping)
+  rename(Primary_Highlight_color = `Combination of Primary and Highlight Color`) |> #renames column title to snake_case format 
+  rename(Hectare_Squirrel_Number = `Hectare Squirrel Number`) |> #renames column title to snake_case format 
+  rename(ID = `Unique Squirrel ID` ) |> #renames column title to snake_case format 
+  rename(Primary_Fur_Color = `Primary Fur Color`)  #renames column title to snake_case format 
+
+
+#used Claude to help me figure out how to not drop rows as I pivoted my table to get rid of the binary rows around various sounds or behaviors.  The manner to do this, is to create initially a binary row to track when there is 'No activity' or 'No sounds' or 'No tail movement.'  Then when the pivot happens, these values are included as additional categories in the areas of activity, sounds, tail movements.  
+long_sq <- squirrels_drop |>
+  mutate('No activity' = as.integer(!Running & !Chasing & !Eating & !Foraging & !Climbing), #new integer/binary variable called 'No activity' for when a squirrel is not doing any activity is equal to 1 (and otherwise is equal to 0)
+         'No sounds' = as.integer(!Kuks & !Quaas & !Moans), #new integer/binary variable that shows 1 when no sounds are recorded in data
+         'No tail movement' = as.integer(!`Tail flags` & !`Tail twitches`), #new integer/binary variable that shows 1 when no tail movements are recorded in data
+         'No approach data' = as.integer(!Approaches & !Indifferent & !`Runs from`)) |> #new integer/binary variable that shows 1 when no human interaction data was recorded
+  pivot_longer(cols = c('Running', 'Chasing', 'Eating', 'Foraging', 'Climbing', 'No activity'), #pivots the binary columns into one column with the binary answers (1/0) in the rows that affirms or denies the activity was seen and another column listing all of the different activities
+               names_to = "activity",#column with activity
+               values_to = "a") |> #column with binary response
+  filter(a ==1) |> #this filters to just all the rows were an activity was seen (we have 'no activity' as the individual tracking of when there is not an activity)
+  pivot_longer(cols = c('Kuks', 'Quaas', 'Moans', 'No sounds'), #pivots the binary columns into one column with the binary answers (1/0) in the rows that affirms or denies the different sound was seen and another column listing all of the different sounds
+               names_to = "sounds", #column with names
+               values_to = "s") |> #column with binary response
+  filter(s == 1) |> #filters to all rows where there is a true response ('no sounds' is already a variable)
+  pivot_longer(cols = c('Tail flags', 'Tail twitches', 'No tail movement'), #moves binary column data for tail info into two columns listed below
+               names_to = "tails", #column with names
+               values_to = "t") |> #column with binary response
+  filter(t == 1) |> #filters to all rows where there is a true response ('no tail movement' is already a variable)
+  pivot_longer(cols = c('Approaches', 'Indifferent', 'Runs from', 'No approach data'), #moves binary column data for interaction data into two columns listed below
+               names_to = "interaction", #column with names
+               values_to = "i") |> #column with binary response
+  filter(i == 1) |> #filters to all rows where there is a true response ('no approach data' is already a variable)
+  select(-a, -s, -t, -i) #removes the columns with the binary data (the filter has now left only rows where the behavior was seen)
+
+```
+
+
+```{r}
+#| label: save-Central-Park-RDS-layers
+#| include: false
+
+#https://www.andrewmcameron.com/portfolio/OSMdata_tutorial.html 
+#the code below was commented out to show the method used, but the getting the layers from OpenStreetMap crashed several times, so I saved the RDS of the different layers.  The code below was composed by Claude but typed and commented by me (Theresa Louise) in order to learn
+
+#xmin(west), ymin(south), xmax(east), ymax(north) - code below is the coordinates of the 4 corners of central park
+#cp_bbox <- c(-73.985, 40.762, -73.946, 40.803)
+
+
+# #green park area
+# park <- opq(bbox = cp_bbox, timeout = 120) |> #This saves features from the area within the 4 coordinates (which are the boarders of central park), timeout asked the computer to give the code more time to run in order to retrieve the feature.
+#   add_osm_feature(key = "leisure", value = "park") |> #draws the GIS park feature
+#   osmdata_sf()
+
+# #lakes, ponds, resevior
+# water <- opq(bbox = cp_bbox) |> #same as above but for the water feature of central park
+#   add_osm_feature(key = "natural", value = "water") |>
+#   osmdata_sf()
+# 
+# #walking paths
+# 
+#paths <- opq(bbox = cp_bbox) |> #same as above but for the the paths
+   # add_osm_feature(key = "highway", value = c("footway", "path")) |>
+   # osmdata_sf()
+
+# saveRDS(water, "water.rds") #this saves the feature file
+# saveRDS(park, "park.rds") 
+#saveRDS(park, "paths.rds")
+
+#reads in our saved features to use in this quarto document
+park <- readRDS("park.rds")
+water <- readRDS("water.rds")
+paths <- readRDS("paths.rds")
+```
+
+
+```{r}
+#| label: transform-into-meters-from-lat-long
+#| include: false
+
+#Code sourced from Claude - transforms the rds variables from long/lat format into meters by converting them to the NY Long Island State Plane system.  By converting them to meters (discrete land measurement), the rotations of the layers will not yield distortions - 32118 signifies NY Long Island State Plane system
+
+park_m <- st_transform(park$osm_polygons, 32118) #transforms (and stores in new variable) osm_polygons from this park rds variable into meters
+water_m <- st_transform(rbind(water$osm_polygons[,"geometry"], #transforms both polygons and multipolyons (larger polygons for the water forms in central park) into meters
+                              water$osm_multipolygons[,"geometry"]), 32118)
+paths_m <- st_transform(paths$osm_lines, 32118) #transforms the paths feature layer into meters 
+
+squirrels_mlong <-long_sq |> #also transforms the datasets into meters (same NY Long Island State Plane System)
+  st_as_sf(coords = c("X", "Y"), crs = 4326) |> #identical transformation as above is performed to change map points into the EPSG 32118 NY Long Island State Plane system
+  st_transform(32118) #identical transformation as above is performed to change map points into the EPSG 32118 NY Long Island State Plane system
+
+squirrels_m <-squirrels_drop |> #also transforms the dataset (without the pivot long)
+  st_as_sf(coords = c("X", "Y"), crs = 4326) |> #identical transformation as above is performed to change map points into the EPSG 32118 NY Long Island State Plane system
+  st_transform(32118) #identical transformation as above is performed to change map points into the EPSG 32118 NY Long Island State Plane system
+
+```
+
+
+
+```{r}
+#| label: clean-up-edge
+#| include: false
+#filter to central park (not city outside) - this cleans up the layers and makes sure that all pieces are fitting within the Central Park border.
+
+cp_shape <- park_m |> filter(name == "Central Park")
+
+water_m <- st_filter(water_m, cp_shape)
+paths_m <- st_filter(paths_m, cp_shape)
+```
+
+
+
+```{r}
+#| label: create-rotation-function
+#| include: false
+#CLAUDE written rotate function (will be used on the meters version of the map).  Did use Claude and Google to understand the steps that went into this function
+
+rotate_sf <- function(x, angle, center) #creating function with 3 inputs: x is the park layer (water,paths,park) that is being rotated, angle is the angle that the layer is being rotated, center if the center of the layer (which is the center of central park that the map is being rotated around)
+  {r <- angle*pi/180 #converts the angle to radians (to be used in the rotation matrix in next line)
+  rot <- matrix(c(cos(r), -sin(r),
+                  sin(r), cos(r)), nrow = 2) #rotation matrix that is 2 rows by 2 rows
+  st_geometry(x) <- (st_geometry(x) - center) * rot + center #(st_geometry(x) - center) will take the geometrical layer and subtracts the center values from all X, Y so that center is now at (0,0); then the rot (rotation matrix) uses the cos/sin values of the angle to rotate the layer, finally the center (X,Y values) are added back to return layer to original spot.
+  st_crs(x) <- NA #this removes the coordinate system since now the points associated with the map layer don't align with actual longitude and latitude
+  x#this then returns the rotated layer
+}
+```
+
+```{r}
+#| label: create-function-center-angle-values
+#| include: false
+#| 
+#Center of Central Park, converted to meters
+center <- st_sfc(st_point(c(-73.9654, 40.7829)), crs = 4326) |> #transforms long/lat to map point that is recognized as long/lat
+  st_transform(32118) |> #transforms to meters
+  st_coordinates() |> #pulls out transformed coordinates in (x,y) for
+  as.numeric() #these coordinates are designated as numeric (and thus can smoothly be used in the function that was written above)
+
+angle <- -61 #makes park horizontal with North end on right
+```
+
+```{r}
+#| label: apply-rotation-function
+#| include: false
+
+#apply the rotation function to all of the dataframe and map layers so that we get rotated points.
+
+park_r <- rotate_sf(cp_shape, angle, center)
+water_r <- rotate_sf(water_m, angle, center)
+paths_r <- rotate_sf(paths_m, angle, center)
+
+squirrels_rlong <- rotate_sf(squirrels_mlong, angle, center)
+squirrels_r <- rotate_sf(squirrels_m, angle, center)
+
+```
+
+
+```{r}
+#| label: prep-stat-density
+#| include: false
+
+
+sq_xy <- as.data.frame(st_coordinates(squirrels_r)) #takes the geometry points that were created through the previous transformations/rotations and pulls them out into coordinates that stat_density_2d can utilize to produce a heat map showing squirrel density
+sq_xylong <- as.data.frame(st_coordinates(squirrels_rlong)) #does the same for the other dataframe
+
+```
+
+
 
 # Introductory Dashboard
 
@@ -21,40 +206,6 @@ Be sure to include:\
 - Data source/descriptions;\
 - any prerequisite data cleaning;\
 - questions to be asked of the data and answered in subsequent visualizations.
-
-# Page 2 - Customize Title!
-
-Default layout (specified in YAML) is COLUMNS, so this text creates a separate column on the dashboard
-
-You can use different formats to include multiple visualizations or just focus on one visualization. Remember to see Canvas for resources! Here is the main website on [Quarto Dashboard Documentation](https://quarto.org/docs/dashboards/).
-
-## Column {width="60%"}
-
-Add text here if desired
-
-### Chart 1. Note that this title doesn't actually show up on the dashboard! The \# is needed to create a title, but the text after it is ignored unless you customize it below.
-
-```{r}
-#| title: Add TITLE here
-
-plot(cars)
-```
-
-## Column (note I can "title" this heading whatever I want. R knows to make a column because I specified column orientation in the YAML) {width="40%"}
-
-### Chart 2
-
-```{r}
-plot(cars)
-```
-
-### Chart 3
-
-```{r}
-#| title: Chart 3 (customize the title!)
-
-plot(cars)
-```
 
 # Page 3 Title {orientation="rows"}
 
@@ -65,7 +216,27 @@ Notice the "row" orientation of this dashboard!
 ### Create interesting Headers
 
 ```{r}
-plot(cars)
+#| fig-width: 22
+#| fig-height: 4
+
+squirrels_AGE <- squirrels_r |>
+  distinct(ID, .keep_all = TRUE) |>
+  filter(Age == c("Adult", "Juvenile"))
+
+
+ggplot() +
+  geom_sf(data = st_buffer(park_r, 50, joinStyle = "MITRE"), fill = "white", color = NA) +
+  stat_density_2d(data = sq_xy, aes(x = X, y = Y, fill = after_stat(level)), geom = "polygon", alpha = 0.3) + 
+  scale_fill_gradient(low = "yellow", high = "red") +
+  geom_sf(data = water_r, fill = "#ACD2ED", color = NA) +
+  geom_sf(data = paths_r, color = "white", linewidth = 0.3) +
+  geom_sf(data = squirrels_AGE, aes(color = Age, shape = Age), size = 1) +
+  geom_sf(data = squirrels_AGE, aes(color = Age, shape = Age), size = 3, alpha = 0.3) +
+  scale_colour_manual(values = c("Adult" = "#BB292C", 
+                      "Juvenile" = "#FFE6B6")) +
+  guides(fill = "none") +
+  theme_void()
+
 ```
 
 ## Row {height="40%"}
@@ -84,6 +255,64 @@ plot(cars)
 
 And remember you can add text...
 
+
+# Page 2 - Customize Title!
+
+Default layout (specified in YAML) is COLUMNS, so this text creates a separate column on the dashboard
+
+You can use different formats to include multiple visualizations or just focus on one visualization. Remember to see Canvas for resources! Here is the main website on [Quarto Dashboard Documentation](https://quarto.org/docs/dashboards/).
+
+## Column {width="60%"}
+
+Add text here if desired
+
+### Chart 1. Note that this title doesn't actually show up on the dashboard! The \# is needed to create a title, but the text after it is ignored unless you customize it below.
+
+```{r}
+#| title: Add TITLE here
+#| fig-width: 12
+#| fig-height: 8
+
+squirrels_AGE <- squirrels_r |>
+  distinct(ID, .keep_all = TRUE) |>
+  filter(Age == c("Adult", "Juvenile"))
+
+
+ggplot() +
+  geom_sf(data = st_buffer(park_r, 50, joinStyle = "MITRE"), fill = "white", color = NA) +
+  stat_density_2d(data = sq_xy, aes(x = X, y = Y, fill = after_stat(level)), geom = "polygon", alpha = 0.3) + 
+  scale_fill_gradient(low = "yellow", high = "red") +
+  geom_sf(data = water_r, fill = "#ACD2ED", color = NA) +
+  geom_sf(data = paths_r, color = "white", linewidth = 0.3) +
+  geom_sf(data = squirrels_AGE, aes(color = Age, shape = Age), size = 1) +
+  geom_sf(data = squirrels_AGE, aes(color = Age, shape = Age), size = 3, alpha = 0.3) +
+  scale_colour_manual(values = c("Adult" = "#BB292C", 
+                      "Juvenile" = "#FFE6B6")) +
+  guides(fill = "none") +
+  theme_void()
+
+```
+```
+
+## Column (note I can "title" this heading whatever I want. R knows to make a column because I specified column orientation in the YAML) {width="40%"}
+
+### Chart 2
+
+```{r}
+plot(cars)
+```
+
+### Chart 3
+
+```{r}
+#| title: Chart 3 (customize the title!)
+
+plot(cars)
+```
+
+
 # Resources
 
 Be sure to see the Canvas assignment for what to include on your Resources page. 
+
+https://github.com/mine-cetinkaya-rundel/ld-dashboard/blob/main/dashboard.qmd
